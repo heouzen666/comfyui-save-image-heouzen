@@ -1,5 +1,7 @@
 import json
 import os
+import re
+from datetime import datetime
 import numpy as np
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
@@ -9,6 +11,29 @@ try:
     import piexif
 except ImportError:
     piexif = None
+
+
+def _resolve_date_tokens(prefix: str) -> str:
+    """Mengubah token %date:...% menjadi tanggal/waktu asli."""
+    now = datetime.now()
+    token_map = [
+        ("yyyy", "%Y"),
+        ("yy", "%y"),
+        ("MM", "%m"),
+        ("dd", "%d"),
+        ("HH", "%H"),
+        ("hh", "%H"),
+        ("mm", "%M"),
+        ("ss", "%S"),
+    ]
+
+    def _repl(match):
+        fmt = match.group(1)
+        for src, dst in token_map:
+            fmt = fmt.replace(src, dst)
+        return now.strftime(fmt)
+
+    return re.sub(r"%date:([^%]+)%", _repl, prefix)
 
 
 def _build_exif_bytes(prompt, extra_pnginfo):
@@ -78,10 +103,11 @@ class SaveImageHeouzen:
         prompt=None,
         extra_pnginfo=None,
     ):
-        filename_prefix += self.prefix_append
+        filename_prefix = _resolve_date_tokens(filename_prefix) + self.prefix_append
         full_output_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
             filename_prefix, self.output_dir, images[0].shape[1], images[0].shape[0]
         )
+        os.makedirs(full_output_folder, exist_ok=True)
 
         ext = format.lower()
         pil_format = "JPEG" if ext in ("jpg", "jpeg") else "PNG"
