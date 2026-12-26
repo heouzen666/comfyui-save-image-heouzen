@@ -1,0 +1,143 @@
+import json
+import os
+import numpy as np
+from PIL import Image
+from PIL.PngImagePlugin import PngInfo
+import folder_paths
+
+try:
+    import piexif
+except ImportError:
+    piexif = None
+
+
+def _build_exif_bytes(prompt, extra_pnginfo):
+    payload = {
+        "prompt": prompt,
+        "extra_pnginfo": extra_pnginfo,
+    }
+    raw_json = json.dumps(payload, ensure_ascii=False)
+
+    if piexif is not None:
+        exif_dict = {"0th": {}, "Exif": {}, "GPS": {}, "1st": {}, "thumbnail": None}
+        # UserComment standar EXIF: prefix ASCII 8-byte + UTF-8 JSON
+        user_comment = b"ASCII\x00\x00\x00" + raw_json.encode("utf-8", errors="replace")
+        exif_dict["Exif"][piexif.ExifIFD.UserComment] = user_comment
+        exif_dict["0th"][piexif.ImageIFD.ImageDescription] = raw_json[:2000].encode(
+            "utf-8", errors="replace"
+        )
+        exif_dict["0th"][piexif.ImageIFD.Software] = "ComfyUI - Save Image Heouzen".encode("utf-8")
+        return piexif.dump(exif_dict)
+
+    exif = Image.Image().getexif()
+    exif[0x0131] = "ComfyUI - Save Image Heouzen"
+    exif[0x010E] = raw_json[:2000]
+    exif[0x9286] = raw_json.encode("utf-8", errors="replace")
+    return exif.tobytes()
+
+
+class SaveImageHeouzen:
+    def __init__(self):
+        self.output_dir = folder_paths.get_output_directory()
+        self.type = "output"
+        self.prefix_append = ""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "images": ("IMAGE",),
+                "filename_prefix": ("STRING", {"default": "Heouzen"}),
+                "format": (["jpg", "jpeg", "png"], {"default": "jpg"}),
+                "jpg_quality": ("INT", {"default": 95, "min": 1, "max": 100, "step": 1}),
+                "png_compress_level": ("INT", {"default": 4, "min": 0, "max": 9, "step": 1}),
+                "subsampling": (["4:4:4", "4:2:2", "4:2:0"], {"default": "4:4:4"}),
+                "optimize": ("BOOLEAN", {"default": True}),
+            },
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO",
+            },
+        }
+
+    RETURN_TYPES = ()
+    FUNCTION = "save_images"
+    OUTPUT_NODE = True
+    CATEGORY = "image/save"
+
+    def save_images(
+        self,
+        images,
+        filename_prefix="Heouzen",
+        format="jpg",
+        jpg_quality=95,
+        png_compress_level=4,
+        subsampling="4:4:4",
+        optimize=True,
+        prompt=None,
+        extra_pnginfo=None,
+    ):
+        filename_prefix += self.prefix_append
+        full_output_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
+            filename_prefix, self.output_dir, images[0].shape[1], images[0].shape[0]
+        )
+
+        ext = format.lower()
+        pil_format = "JPEG" if ext in ("jpg", "jpeg") else "PNG"
+        subsampling_map = {"4:4:4": 0, "4:2:2": 1, "4:2:0": 2}
+
+        prompt_data = prompt if prompt is not None else {}
+        extra_data = extra_pnginfo if extra_pnginfo is not None else {}
+
+        results = []
+        for idx, image in enumerate(images):
+            arr = np.clip(255.0 * image.cpu().numpy(), 0, 255).astype(np.uint8)
+            img = Image.fromarray(arr)
+
+            file_name = f"{filename}_{counter + idx:05d}.{ext}"
+            file_path = os.path.join(full_output_folder, file_name)
+
+            if pil_format == "JPEG":
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                exif_bytes = _build_exif_bytes(prompt_data, extra_data)
+                img.save(
+                    file_path,
+                    format="JPEG",
+                    quality=int(jpg_quality),
+                    optimize=bool(optimize),
+                    subsampling=subsampling_map.get(subsampling, 0),
+                    exif=exif_bytes,
+                )
+            else:
+                metadata = PngInfo()
+                metadata.add_text("prompt", json.dumps(prompt_data, ensure_ascii=False))
+                if isinstance(extra_data, dict) and extra_data:
+                    for k, v in extra_data.items():
+                        metadata.add_text(str(k), json.dumps(v, ensure_ascii=False))
+                else:
+                    metadata.add_text("extra_pnginfo", "{}")
+                img.save(
+                    file_path,
+                    format="PNG",
+                    pnginfo=metadata,
+                    compress_level=int(png_compress_level),
+                    optimize=bool(optimize),
+                )
+
+            results.append({
+                "filename": file_name,
+                "subfolder": subfolder or "",
+                "type": self.type,
+            })
+
+        return {"ui": {"images": results}}
+
+
+NODE_CLASS_MAPPINGS = {
+    "SaveImageHeouzen": SaveImageHeouzen,
+}
+
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "SaveImageHeouzen": "Save Image Heouzen",
+}
