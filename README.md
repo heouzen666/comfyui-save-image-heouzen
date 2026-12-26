@@ -29,4 +29,4 @@ Custom ComfyUI node (`SaveImageHeouzen`) untuk menyimpan gambar dalam format **J
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone [https://github.com/heouzen666/comfyui-save-image-heouzen.git](https://github.com/heouzen666/comfyui-save-image-heouzen.git) save_image_heouzen
+git clone https://github.com/heouzen666/comfyui-save-image-heouzen.git save_image_heouzen
