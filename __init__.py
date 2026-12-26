@@ -175,3 +175,5 @@ NODE_CLASS_MAPPINGS = {
 NODE_DISPLAY_NAME_MAPPINGS = {
     "SaveImageHeouzen": "Save Image Heouzen",
 }
+
+WEB_DIRECTORY = "./web"
