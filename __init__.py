@@ -16,23 +16,24 @@ def _build_exif_bytes(prompt, extra_pnginfo):
         "prompt": prompt,
         "extra_pnginfo": extra_pnginfo,
     }
-    raw_json = json.dumps(payload, ensure_ascii=False)
+    raw_json = json.dumps(payload, ensure_ascii=True)
 
     if piexif is not None:
         exif_dict = {"0th": {}, "Exif": {}, "GPS": {}, "1st": {}, "thumbnail": None}
-        # UserComment standar EXIF: prefix ASCII 8-byte + UTF-8 JSON
-        user_comment = b"ASCII\x00\x00\x00" + raw_json.encode("utf-8", errors="replace")
+        # UserComment standar EXIF: prefix ASCII 8-byte + payload JSON ASCII
+        user_comment = b"ASCII\x00\x00\x00" + raw_json.encode("ascii", errors="replace")
         exif_dict["Exif"][piexif.ExifIFD.UserComment] = user_comment
         exif_dict["0th"][piexif.ImageIFD.ImageDescription] = raw_json[:2000].encode(
-            "utf-8", errors="replace"
+            "ascii", errors="replace"
         )
-        exif_dict["0th"][piexif.ImageIFD.Software] = "ComfyUI - Save Image Heouzen".encode("utf-8")
+        exif_dict["0th"][piexif.ImageIFD.Software] = b"ComfyUI - Save Image Heouzen"
         return piexif.dump(exif_dict)
 
     exif = Image.Image().getexif()
     exif[0x0131] = "ComfyUI - Save Image Heouzen"
     exif[0x010E] = raw_json[:2000]
-    exif[0x9286] = raw_json.encode("utf-8", errors="replace")
+    exif_ifd = exif.get_ifd(0x8769)
+    exif_ifd[0x9286] = b"ASCII\x00\x00\x00" + raw_json.encode("ascii", errors="replace")
     return exif.tobytes()
 
 
@@ -100,21 +101,28 @@ class SaveImageHeouzen:
             if pil_format == "JPEG":
                 if img.mode != "RGB":
                     img = img.convert("RGB")
-                exif_bytes = _build_exif_bytes(prompt_data, extra_data)
-                img.save(
-                    file_path,
-                    format="JPEG",
-                    quality=int(jpg_quality),
-                    optimize=bool(optimize),
-                    subsampling=subsampling_map.get(subsampling, 0),
-                    exif=exif_bytes,
-                )
+                save_kwargs = {
+                    "format": "JPEG",
+                    "quality": int(jpg_quality),
+                    "optimize": bool(optimize),
+                    "subsampling": subsampling_map.get(subsampling, 0),
+                }
+                try:
+                    exif_bytes = _build_exif_bytes(prompt_data, extra_data)
+                    if len(exif_bytes) <= 65000:
+                        img.save(file_path, exif=exif_bytes, **save_kwargs)
+                    else:
+                        print("[SaveImageHeouzen] EXIF > 65KB, menyimpan JPEG tanpa metadata.")
+                        img.save(file_path, **save_kwargs)
+                except Exception as e:
+                    print(f"[SaveImageHeouzen] Gagal menyematkan EXIF ({e}), menyimpan tanpa metadata.")
+                    img.save(file_path, **save_kwargs)
             else:
                 metadata = PngInfo()
-                metadata.add_text("prompt", json.dumps(prompt_data, ensure_ascii=False))
+                metadata.add_text("prompt", json.dumps(prompt_data, ensure_ascii=True))
                 if isinstance(extra_data, dict) and extra_data:
                     for k, v in extra_data.items():
-                        metadata.add_text(str(k), json.dumps(v, ensure_ascii=False))
+                        metadata.add_text(str(k), json.dumps(v, ensure_ascii=True))
                 else:
                     metadata.add_text("extra_pnginfo", "{}")
                 img.save(
